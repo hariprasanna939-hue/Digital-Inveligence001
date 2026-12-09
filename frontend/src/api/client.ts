@@ -1,3 +1,4 @@
+/// <reference types="vite/client" />
 import type {
   CaseSummary,
   CreateCasePayload,
@@ -7,7 +8,42 @@ import type {
   VerifyResult,
 } from "../types/forensics";
 
-const API_BASE = "/api";
+import {
+  mockCreateCase,
+  mockFetchCaseEvidence,
+  mockFetchCases,
+  mockFetchEvidenceDetail,
+  mockFetchOverview,
+  mockUploadEvidence,
+  mockVerifyEvidence,
+} from "./mockBackend";
+
+const API_BASE = import.meta.env.VITE_API_BASE || "/api";
+
+async function withFallback<T>(
+  request: () => Promise<Response>,
+  fallback: () => T
+): Promise<T> {
+  try {
+    const res = await request();
+    const contentType = res.headers.get("content-type") ?? "";
+    const isBackendMissing =
+      res.status === 404 ||
+      res.status === 405 ||
+      res.status === 502 ||
+      res.status === 503 ||
+      (res.ok && !contentType.includes("application/json"));
+    if (isBackendMissing) {
+      return fallback();
+    }
+    return await handleResponse<T>(res);
+  } catch (err) {
+    if (err instanceof ApiError) {
+      throw err;
+    }
+    return fallback();
+  }
+}
 
 export class ApiError extends Error {
   status: number;
@@ -36,32 +72,43 @@ async function handleResponse<T>(res: Response): Promise<T> {
 }
 
 export async function fetchOverview(): Promise<OverviewData> {
-  const res = await fetch(`${API_BASE}/overview`);
-  return handleResponse<OverviewData>(res);
+  return withFallback(
+    () => fetch(`${API_BASE}/overview`),
+    () => mockFetchOverview()
+  );
 }
 
 export async function fetchCases(): Promise<CaseSummary[]> {
-  const res = await fetch(`${API_BASE}/cases`);
-  return handleResponse<CaseSummary[]>(res);
+  return withFallback(
+    () => fetch(`${API_BASE}/cases`),
+    () => mockFetchCases()
+  );
 }
 
 export async function createCase(payload: CreateCasePayload): Promise<CaseSummary> {
-  const res = await fetch(`${API_BASE}/cases`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload),
-  });
-  return handleResponse<CaseSummary>(res);
+  return withFallback(
+    () =>
+      fetch(`${API_BASE}/cases`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      }),
+    () => mockCreateCase(payload)
+  );
 }
 
 export async function fetchCaseEvidence(caseId: string): Promise<EvidenceItem[]> {
-  const res = await fetch(`${API_BASE}/cases/${encodeURIComponent(caseId)}/evidence`);
-  return handleResponse<EvidenceItem[]>(res);
+  return withFallback(
+    () => fetch(`${API_BASE}/cases/${encodeURIComponent(caseId)}/evidence`),
+    () => mockFetchCaseEvidence(caseId)
+  );
 }
 
 export async function fetchEvidenceDetail(evidenceId: string): Promise<EvidenceDetail> {
-  const res = await fetch(`${API_BASE}/evidence/${encodeURIComponent(evidenceId)}`);
-  return handleResponse<EvidenceDetail>(res);
+  return withFallback(
+    () => fetch(`${API_BASE}/evidence/${encodeURIComponent(evidenceId)}`),
+    () => mockFetchEvidenceDetail(evidenceId)
+  );
 }
 
 export async function uploadEvidence(
@@ -81,24 +128,30 @@ export async function uploadEvidence(
   form.append("source_system", params.sourceSystem);
   form.append("notes", params.notes);
 
-  const res = await fetch(`${API_BASE}/cases/${encodeURIComponent(caseId)}/evidence`, {
-    method: "POST",
-    body: form,
-  });
-  return handleResponse<EvidenceDetail>(res);
+  return withFallback(
+    () =>
+      fetch(`${API_BASE}/cases/${encodeURIComponent(caseId)}/evidence`, {
+        method: "POST",
+        body: form,
+      }),
+    () => mockUploadEvidence(caseId, params)
+  );
 }
 
 export async function verifyEvidence(
   evidenceId: string,
   actor = "Investigator"
 ): Promise<VerifyResult> {
-  const res = await fetch(
-    `${API_BASE}/evidence/${encodeURIComponent(evidenceId)}/verify?actor=${encodeURIComponent(
-      actor
-    )}`,
-    { method: "POST" }
+  return withFallback(
+    () =>
+      fetch(
+        `${API_BASE}/evidence/${encodeURIComponent(evidenceId)}/verify?actor=${encodeURIComponent(
+          actor
+        )}`,
+        { method: "POST" }
+      ),
+    () => mockVerifyEvidence(evidenceId, actor)
   );
-  return handleResponse<VerifyResult>(res);
 }
 
 export async function computeFileSha256(file: File): Promise<string> {
